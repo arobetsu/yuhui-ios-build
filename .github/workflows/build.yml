@@ -1,0 +1,45 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build
+        run: |
+          xcodebuild -project YuhuiViewer.xcodeproj \
+            -scheme YuhuiViewer \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/YuhuiViewer.app out/Payload/
+          cd out
+          zip -qry YuhuiViewer-unsigned.ipa Payload
+          ls -lh YuhuiViewer-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: YuhuiViewer-unsigned-ipa
+          path: out/YuhuiViewer-unsigned.ipa
+          retention-days: 1
+          compression-level: 0
