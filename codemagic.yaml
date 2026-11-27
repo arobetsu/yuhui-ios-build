@@ -1,0 +1,28 @@
+workflows:
+  ios-unsigned:
+    name: iOS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "YuhuiViewer.xcodeproj"
+        XCODE_SCHEME: "YuhuiViewer"
+    scripts:
+      - name: Install xcodegen
+        script: brew install xcodegen
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Build unsigned
+        script: |
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" \
+            -sdk iphoneos -configuration Release -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package IPA
+        script: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/YuhuiViewer.app out/Payload/
+          cd out && zip -qry YuhuiViewer-unsigned.ipa Payload
+          ls -lh YuhuiViewer-unsigned.ipa
+    artifacts:
+      - out/YuhuiViewer-unsigned.ipa
