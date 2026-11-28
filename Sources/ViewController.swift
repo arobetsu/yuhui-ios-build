@@ -32,8 +32,8 @@ final class ViewController: UIViewController, WKScriptMessageHandler, UIDocument
         guard let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web") else {
             return
         }
-        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        webView.loadFileURL(url, allowingReadAccessTo: home)
+        let root = URL(fileURLWithPath: "/", isDirectory: true)
+        webView.loadFileURL(url, allowingReadAccessTo: root)
     }
 
     override var prefersStatusBarHidden: Bool { return true }
