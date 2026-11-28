@@ -17,6 +17,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, UIDocument
         config.preferences.javaScriptEnabled = true
         config.userContentController.add(self, name: "pickFolder")
         config.userContentController.add(self, name: "setAppIcon")
+        config.setURLSchemeHandler(ImportSchemeHandler(), forURLScheme: "localimg")
 
         webView = WKWebView(frame: view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -98,7 +99,9 @@ final class ViewController: UIViewController, WKScriptMessageHandler, UIDocument
                 do {
                     try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.copyItem(at: f, to: target)
-                    out.append(["n": f.lastPathComponent, "u": target.absoluteString])
+                    let rel = target.path.replacingOccurrences(of: docs.path + "/", with: "")
+                    let enc = rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel
+                    out.append(["n": f.lastPathComponent, "u": "localimg:///" + enc])
                 } catch { }
             }
         }
@@ -113,4 +116,39 @@ final class ViewController: UIViewController, WKScriptMessageHandler, UIDocument
         let safe = msg.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         webView.evaluateJavaScript("window.onNativeFolderError && window.onNativeFolderError(\"\(safe)\");", completionHandler: nil)
     }
+}
+
+
+final class ImportSchemeHandler: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(NSError(domain: "localimg", code: 1))
+            return
+        }
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        var rel = url.path
+        if rel.hasPrefix("/") { rel.removeFirst() }
+        let file = docs.appendingPathComponent(rel).standardizedFileURL
+        let root = docs.appendingPathComponent("imported").standardizedFileURL
+        guard file.path.hasPrefix(root.path), let data = try? Data(contentsOf: file) else {
+            urlSchemeTask.didFailWithError(NSError(domain: "localimg", code: 2))
+            return
+        }
+        let ext = file.pathExtension.lowercased()
+        let mime: String
+        switch ext {
+        case "png": mime = "image/png"
+        case "webp": mime = "image/webp"
+        case "gif": mime = "image/gif"
+        case "bmp": mime = "image/bmp"
+        default: mime = "image/jpeg"
+        }
+        let resp = URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil)
+        urlSchemeTask.didReceive(resp)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
