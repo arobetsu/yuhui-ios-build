@@ -1,7 +1,8 @@
 import UIKit
 import WebKit
+import UniformTypeIdentifiers
 
-final class ViewController: UIViewController {
+final class ViewController: UIViewController, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var webView: WKWebView!
 
     override func viewDidLoad() {
@@ -14,6 +15,7 @@ final class ViewController: UIViewController {
             config.defaultWebpagePreferences.allowsContentJavaScript = true
         }
         config.preferences.javaScriptEnabled = true
+        config.userContentController.add(self, name: "pickFolder")
 
         webView = WKWebView(frame: view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -30,11 +32,74 @@ final class ViewController: UIViewController {
         guard let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web") else {
             return
         }
-        let readAccess = url.deletingLastPathComponent()
-        webView.loadFileURL(url, allowingReadAccessTo: readAccess)
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        webView.loadFileURL(url, allowingReadAccessTo: home)
     }
 
     override var prefersStatusBarHidden: Bool { return true }
     override var prefersHomeIndicatorAutoHidden: Bool { return true }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .portrait }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        return .portrait
+    }
+
+    // MARK: - Folder picker bridge
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "pickFolder" else { return }
+        if #available(iOS 14.0, *) {
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            present(picker, animated: true)
+        } else {
+            let picker = UIDocumentPickerViewController(documentTypes: ["public.folder"], in: .open)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            present(picker, animated: true)
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let src = urls.first else { return }
+        let access = src.startAccessingSecurityScopedResource()
+        defer { if access { src.stopAccessingSecurityScopedResource() } }
+        importFolder(src)
+    }
+
+    private func importFolder(_ src: URL) {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dest = docs.appendingPathComponent("imported/\(UUID().uuidString)", isDirectory: true)
+        do {
+            try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        } catch {
+            sendError("无法创建导入目录")
+            return
+        }
+        var out: [[String: String]] = []
+        let exts: Set<String> = ["jpg", "jpeg", "png", "webp", "bmp", "gif"]
+        if let en = fm.enumerator(at: src, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+            for case let f as URL in en {
+                guard exts.contains(f.pathExtension.lowercased()) else { continue }
+                let rel = f.path.hasPrefix(src.path + "/") ? String(f.path.dropFirst(src.path.count + 1)) : f.lastPathComponent
+                let target = dest.appendingPathComponent(rel)
+                do {
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fm.copyItem(at: f, to: target)
+                    out.append(["n": f.lastPathComponent, "u": target.absoluteString])
+                } catch { }
+            }
+        }
+        out.sort { ($0["u"] ?? "") < ($1["u"] ?? "") }
+        let payload: [String: Any] = ["folder": src.lastPathComponent, "items": out]
+        if let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) {
+            webView.evaluateJavaScript("window.onNativeFolder(\(json));", completionHandler: nil)
+        }
+    }
+
+    private func sendError(_ msg: String) {
+        let safe = msg.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        webView.evaluateJavaScript("window.onNativeFolderError && window.onNativeFolderError(\"\(safe)\");", completionHandler: nil)
+    }
 }
