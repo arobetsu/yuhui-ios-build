@@ -16,6 +16,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, UIDocument
         }
         config.preferences.javaScriptEnabled = true
         config.userContentController.add(self, name: "pickFolder")
+        config.userContentController.add(self, name: "setAppIcon")
 
         webView = WKWebView(frame: view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -46,6 +47,16 @@ final class ViewController: UIViewController, WKScriptMessageHandler, UIDocument
 
     // MARK: - Folder picker bridge
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "setAppIcon" {
+            let name = message.body as? String ?? ""
+            if #available(iOS 10.3, *) {
+                guard UIApplication.shared.supportsAlternateIcons else { sendError("系统不支持更换图标"); return }
+                UIApplication.shared.setAlternateIconName(name.isEmpty ? nil : name) { err in
+                    if err != nil { self.sendError("图标切换失败") }
+                }
+            }
+            return
+        }
         guard message.name == "pickFolder" else { return }
         if #available(iOS 14.0, *) {
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
